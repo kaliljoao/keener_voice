@@ -7,6 +7,7 @@ import android.content.Intent
 import android.telecom.*
 import android.util.Log
 import androidx.annotation.RequiresPermission
+import androidx.core.content.ContextCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -141,17 +142,28 @@ class VoiceFirebaseMessagingService : FirebaseMessagingService(), MessageListene
             return
         }
 
-        // Start foreground service first to ensure microphone access
-        Intent(applicationContext, TVConnectionService::class.java).apply {
-            action = TVConnectionService.ACTION_START_FOREGROUND
-            applicationContext.startService(this)
-        }
+        // Start foreground service first to ensure microphone access.
+        // Use startForegroundService + try/catch to survive Android 12+ background restrictions.
+        try {
+            Intent(applicationContext, TVConnectionService::class.java).apply {
+                action = TVConnectionService.ACTION_START_FOREGROUND
+                ContextCompat.startForegroundService(applicationContext, this)
+            }
 
-        // send broadcast to TVConnectionService, we notify the TelecomManager about incoming call
-        Intent(applicationContext, TVConnectionService::class.java).apply {
-            action = TVConnectionService.ACTION_INCOMING_CALL
-            putExtra(TVConnectionService.EXTRA_INCOMING_CALL_INVITE, callInvite)
-            applicationContext.startService(this)
+            // send broadcast to TVConnectionService, we notify the TelecomManager about incoming call
+            Intent(applicationContext, TVConnectionService::class.java).apply {
+                action = TVConnectionService.ACTION_INCOMING_CALL
+                putExtra(TVConnectionService.EXTRA_INCOMING_CALL_INVITE, callInvite)
+                applicationContext.startService(this)
+            }
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "onCallInvite: TVConnectionService start blocked by OS (background): ${e.message}", e)
+            Intent(applicationContext, TVBroadcastReceiver::class.java).apply {
+                action = TVBroadcastReceiver.ACTION_INCOMING_CALL_IGNORED
+                putExtra(TVBroadcastReceiver.EXTRA_INCOMING_CALL_IGNORED_REASON, arrayOf("Background service start blocked: ${e.message}"))
+                putExtra(TVBroadcastReceiver.EXTRA_CALL_HANDLE, callInvite.callSid)
+                LocalBroadcastManager.getInstance(applicationContext).sendBroadcast(this)
+            }
         }
 
         // send broadcast to TVBroadcastReceiver, we notify Flutter about incoming call
@@ -165,10 +177,22 @@ class VoiceFirebaseMessagingService : FirebaseMessagingService(), MessageListene
 
     override fun onCancelledCallInvite(cancelledCallInvite: CancelledCallInvite, callException: CallException?) {
         Log.d(TAG, "onCancelledCallInvite: ", callException)
-        Intent(applicationContext, TVConnectionService::class.java).apply {
-            action = TVConnectionService.ACTION_CANCEL_CALL_INVITE
-            putExtra(TVConnectionService.EXTRA_CANCEL_CALL_INVITE, cancelledCallInvite)
-            applicationContext.startService(this)
+        try {
+            Intent(applicationContext, TVConnectionService::class.java).apply {
+                action = TVConnectionService.ACTION_CANCEL_CALL_INVITE
+                putExtra(TVConnectionService.EXTRA_CANCEL_CALL_INVITE, cancelledCallInvite)
+                applicationContext.startService(this)
+            }
+        } catch (e: IllegalStateException) {
+            // Android 12+ throws BackgroundServiceStartNotAllowedException when the app is in the
+            // background. The cancel only needs to abort the local Connection (no UI), so we
+            // broadcast directly to Flutter as a fallback so it can clear in-flight call state.
+            Log.w(TAG, "onCancelledCallInvite: TVConnectionService start blocked in background, broadcasting cancel: ${e.message}")
+            Intent(applicationContext, TVBroadcastReceiver::class.java).apply {
+                action = TVBroadcastReceiver.ACTION_CALL_ENDED
+                putExtra(TVBroadcastReceiver.EXTRA_CALL_HANDLE, cancelledCallInvite.callSid)
+                LocalBroadcastManager.getInstance(applicationContext).sendBroadcast(this)
+            }
         }
     }
     //endregion
