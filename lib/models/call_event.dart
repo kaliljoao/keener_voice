@@ -19,4 +19,8 @@ enum CallEvent {
   answer,
   missedCall,
   returningCall,
+  busy,
+  noAnswer,
+  unavailable,
+  callFailed,
 }

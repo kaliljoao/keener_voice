@@ -684,7 +684,7 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
 
     public func callDidFailToConnect(call: Call, error: Error) {
         self.sendPhoneCallEvents(description: "LOG|Call failed to connect: \(error.localizedDescription)", isError: false)
-        self.sendPhoneCallEvents(description: "Call Ended", isError: false)
+        self.sendPhoneCallEvents(description: SwiftTwilioVoicePlugin.disconnectReason(for: error), isError: false)
         if(error.localizedDescription.contains("Access Token expired")){
             self.sendPhoneCallEvents(description: "DEVICETOKEN", isError: false)
         }
@@ -698,9 +698,9 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
     }
 
     public func callDidDisconnect(call: Call, error: Error?) {
-        self.sendPhoneCallEvents(description: "Call Ended", isError: false)
+        self.sendPhoneCallEvents(description: SwiftTwilioVoicePlugin.disconnectReason(for: error), isError: false)
         if let error = error {
-            self.sendPhoneCallEvents(description: "Call Failed: \(error.localizedDescription)", isError: true)
+            self.sendPhoneCallEvents(description: "LOG|Call disconnect error: \(error.localizedDescription)", isError: false)
         }
 
         if !self.userInitiatedDisconnect {
@@ -714,6 +714,20 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
         }
 
         callDisconnected()
+    }
+
+    /// Maps a Twilio Voice SDK error to a semantic disconnect reason string
+    /// consumed by the Dart layer. Codes follow Twilio conventions:
+    /// 31486 busy, 31610 no answer, 31480 unavailable.
+    fileprivate static func disconnectReason(for error: Error?) -> String {
+        guard let nsErr = error as NSError? else { return "Call Ended" }
+        switch nsErr.code {
+        case 31486: return "Call Busy"
+        case 31610: return "No Answer"
+        case 31480: return "Call Unavailable"
+        case 31000...31999: return "Call Failed: \(nsErr.code)"
+        default: return "Call Ended"
+        }
     }
 
     func callDisconnected() {

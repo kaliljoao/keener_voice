@@ -410,6 +410,15 @@ class MethodChannelTwilioVoice extends TwilioVoicePlatform {
       case 'Call Ended':
         call.activeCall = null;
         return CallEvent.callEnded;
+      case 'Call Busy':
+        call.activeCall = null;
+        return CallEvent.busy;
+      case 'No Answer':
+        call.activeCall = null;
+        return CallEvent.noAnswer;
+      case 'Call Unavailable':
+        call.activeCall = null;
+        return CallEvent.unavailable;
       case 'Missed Call':
         return CallEvent.missedCall;
       case 'Unhold':
@@ -431,6 +440,10 @@ class MethodChannelTwilioVoice extends TwilioVoicePlatform {
       case 'Reconnected':
         return CallEvent.reconnected;
       default:
+        if (state.startsWith('Call Failed')) {
+          call.activeCall = null;
+          return CallEvent.callFailed;
+        }
         if (kDebugMode) {
           printDebug('$state is not a valid CallState.');
         }
