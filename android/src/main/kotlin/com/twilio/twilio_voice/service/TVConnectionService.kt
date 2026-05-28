@@ -739,17 +739,24 @@ class TVConnectionService : ConnectionService() {
         
         // Get the base name from the direction
         val baseName = if(connection.callDirection == CallDirection.OUTGOING) params.to else params.from
-        
+
         // Handle caller display name based on custom parameters
         val customParams = params.customParameters
-        val displayName = when {
-            customParams.containsKey("company") && customParams.containsKey("contact") -> 
+        val rawDisplayName = when {
+            customParams.containsKey("company") && customParams.containsKey("contact") ->
                 "${customParams["company"]}: ${customParams["contact"]}"
-            customParams.containsKey("contact") -> 
+            customParams.containsKey("contact") ->
                 customParams["contact"] ?: baseName
             else -> baseName
         }
-        
+
+        // Prefix incoming calls with the app name so the system call screen is distinguishable from a regular cellular call.
+        val displayName = if (connection.callDirection == CallDirection.INCOMING) {
+            "${applicationContext.appName} · $rawDisplayName"
+        } else {
+            rawDisplayName
+        }
+
         connection.setAddress(Uri.fromParts(PhoneAccount.SCHEME_TEL, baseName, null), TelecomManager.PRESENTATION_ALLOWED)
         connection.setCallerDisplayName(displayName, TelecomManager.PRESENTATION_ALLOWED)
     }
