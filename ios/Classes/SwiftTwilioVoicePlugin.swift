@@ -493,11 +493,14 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
     public func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
         self.sendPhoneCallEvents(description: "LOG|pushRegistry:didInvalidatePushTokenForType:", isError: false)
 
-        if (type != .voIP) { 
+        if (type != .voIP) {
             return
         }
 
         self.unregister()
+        // The OS has invalidated the VoIP push token itself — only here should we drop
+        // the cached device token. iOS will deliver a fresh one via pushRegistry:didUpdate.
+        UserDefaults.standard.removeObject(forKey: kCachedDeviceToken)
     }
 
     func unregister() {
@@ -517,9 +520,12 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
                 self.sendPhoneCallEvents(description: "LOG|Successfully unregistered from VoIP push notifications.", isError: false)
             }
         }
-        UserDefaults.standard.removeObject(forKey: kCachedDeviceToken)
-
-        // Remove the cached binding as credentials are invalidated
+        // The PushKit device token is per-app and remains valid across unregister/re-register
+        // cycles (e.g. when switching companies). Clearing it here would leave the next
+        // setTokens call with no deviceToken, so TwilioVoiceSDK.register would never run
+        // and incoming VoIP pushes for the new identity would stop. Only clear the binding
+        // timestamp; iOS will refresh the token via pushRegistry:didInvalidatePushTokenFor
+        // if it ever truly becomes invalid.
         UserDefaults.standard.removeObject(forKey: kCachedBindingDate)
     }
 
