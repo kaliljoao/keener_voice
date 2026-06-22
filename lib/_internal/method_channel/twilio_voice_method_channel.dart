@@ -444,10 +444,17 @@ class MethodChannelTwilioVoice extends TwilioVoicePlatform {
           call.activeCall = null;
           return CallEvent.callFailed;
         }
+        // Defense in depth: an unrecognised wire string must NOT throw here.
+        // parseCallEvent runs inside the event-channel stream's map(), so a
+        // thrown ArgumentError surfaces as a stream error — which the consumer
+        // only logs and re-subscribes from, losing the event and (for broadcast
+        // streams) risking duplicate/dead listeners. Degrade unknown strings to
+        // a harmless log event instead of killing the pipeline (e.g. a native
+        // typo or a future SDK reason not yet mapped).
         if (kDebugMode) {
-          printDebug('$state is not a valid CallState.');
+          printDebug('$state is not a valid CallState; emitting CallEvent.log.');
         }
-        throw ArgumentError('$state is not a valid CallState.');
+        return CallEvent.log;
     }
   }
 }

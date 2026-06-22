@@ -121,14 +121,20 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
                 }
             }
         } else if flutterCall.method == "makeCall" {
+            // On a local precondition failure, resolve the method result with
+            // `false` immediately so the Dart `place()` Future completes at once
+            // (it otherwise hangs until the app's 30s timeout, showing a bogus
+            // "connecting" UI). Do NOT also emit a "Call Ended" event here: the
+            // app already treats place()==false as a failed call, and the extra
+            // event raced the timeout-driven failed state.
             guard let callTo = arguments["To"] as? String, !callTo.isEmpty else {
                 self.sendPhoneCallEvents(description: "LOG|makeCall failed: missing or empty 'To' parameter", isError: false)
-                self.sendPhoneCallEvents(description: "Call Ended", isError: false)
+                result(false)
                 return
             }
             guard let callFrom = arguments["From"] as? String, !callFrom.isEmpty else {
                 self.sendPhoneCallEvents(description: "LOG|makeCall failed: missing or empty 'From' parameter", isError: false)
-                self.sendPhoneCallEvents(description: "Call Ended", isError: false)
+                result(false)
                 return
             }
             if let accessToken = arguments["accessToken"] as? String {
@@ -136,7 +142,7 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
             }
             guard self.accessToken != nil, !self.accessToken!.isEmpty else {
                 self.sendPhoneCallEvents(description: "LOG|makeCall failed: missing access token", isError: false)
-                self.sendPhoneCallEvents(description: "Call Ended", isError: false)
+                result(false)
                 return
             }
             self.callArgs = arguments
@@ -692,7 +698,14 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
         self.sendPhoneCallEvents(description: "LOG|Call failed to connect: \(error.localizedDescription)", isError: false)
         self.sendPhoneCallEvents(description: SwiftTwilioVoicePlugin.disconnectReason(for: error), isError: false)
         if(error.localizedDescription.contains("Access Token expired")){
-            self.sendPhoneCallEvents(description: "DEVICETOKEN", isError: false)
+            // Emit the cached device token in the parseable "DEVICETOKEN|<token>"
+            // format (matching the registration path) so the Dart layer fires
+            // deviceTokenChanged and the app re-registers with a fresh access
+            // token. A bare "DEVICETOKEN" string matches no parseCallEvent branch
+            // and would throw ArgumentError on the event stream.
+            if let deviceToken = self.deviceToken {
+                self.sendPhoneCallEvents(description: "DEVICETOKEN|\(String(decoding: deviceToken, as: UTF8.self))", isError: false)
+            }
         }
         if let completion = self.callKitCompletionCallback {
             completion(false)
@@ -952,7 +965,24 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
         
         callKitCallController.request(transaction) { error in
             if let error = error {
-                self.sendPhoneCallEvents(description: "End Call Failed: \(error.localizedDescription).", isError: true)
+                // The CXEndCallAction transaction request itself failed, so
+                // CallKit will NOT invoke provider(_:perform: CXEndCallAction)
+                // and the call would never be torn down. Previously this was
+                // emitted with isError:true, which only surfaces on the Dart
+                // onError stream and is swallowed by the consumer's generic
+                // re-subscribe — leaving the call UI stuck. Instead, perform the
+                // teardown ourselves (mirroring the CXEndCallAction delegate)
+                // and emit a normal terminal event so the Dart layer ends the
+                // call. _handleEndedEvent is idempotent, so the extra disconnect
+                // callback that follows is harmless.
+                self.sendPhoneCallEvents(description: "LOG|End Call transaction request failed: \(error.localizedDescription).", isError: false)
+                if (self.callInvite != nil) {
+                    self.callInvite?.reject()
+                    self.callInvite = nil
+                } else if let call = self.call {
+                    call.disconnect()
+                }
+                self.sendPhoneCallEvents(description: "Call Ended", isError: false)
             } else {
                 self.sendPhoneCallEvents(description: "Call Ended", isError: false)
             }

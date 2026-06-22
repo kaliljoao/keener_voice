@@ -1698,7 +1698,7 @@ class TwilioVoicePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamH
                     }
 //                callSid = null
                 Log.d(TAG, "handleBroadcastIntent: Call ended $callHandle")
-                logEvent("", "Call ended")
+                logEvent("", "Call Ended")
             }
 
             TVBroadcastReceiver.ACTION_CALL_STATE -> {
@@ -1721,6 +1721,15 @@ class TwilioVoicePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamH
                             "Reason(s):\n" +
                             "\t${reason.joinToString("\n\t")}"
                 )
+                // Surface the ignored invite to the Dart layer for parity with
+                // iOS (which emits "Missed Call" for cancelled/missed invites).
+                // An invite ignored due to missing permissions or Android 12+
+                // background-start restrictions previously produced no event at
+                // all, so a missed call was invisible to the app. "Missed Call"
+                // maps to CallEvent.missedCall (a no-op on the active-call UI),
+                // so this is safe even if another call is in progress — we
+                // deliberately do NOT emit "Call Ended" here.
+                logEvent("", "Missed Call")
             }
 
             TVNativeCallActions.ACTION_ANSWERED -> {
