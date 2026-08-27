@@ -1418,14 +1418,20 @@ class TwilioVoicePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamH
      * Maps a Twilio CallException error code to a semantic disconnect reason
      * string consumed by the Dart layer. Codes follow Twilio Voice SDK
      * conventions: 31486 busy, 31610 no answer, 31480 unavailable.
+     * Any other real error code (e.g. 20104 expired access token) is a
+     * failure and must not degrade to "Call Ended" — the Dart consumer
+     * renders a normally-ended outgoing call that never connected as busy,
+     * which disguises auth/config errors as a busy line. Code -1 means no
+     * CallException was delivered: that is a normal hangup on a disconnect,
+     * but still a failure on a connect failure.
      */
-    private fun disconnectReasonForCode(code: Int): String {
+    private fun disconnectReasonForCode(code: Int, isConnectFailure: Boolean = false): String {
         return when (code) {
             31486 -> "Call Busy"
             31610 -> "No Answer"
             31480 -> "Call Unavailable"
-            in 31000..31999 -> "Call Failed: $code"
-            else -> "Call Ended"
+            -1 -> if (isConnectFailure) "Call Failed: unknown" else "Call Ended"
+            else -> "Call Failed: $code"
         }
     }
     //endregion
@@ -1857,7 +1863,7 @@ class TwilioVoicePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamH
                     return
                 }
                 logEvent("Call Error: ${code}, $message");
-                logEvent("", disconnectReasonForCode(code))
+                logEvent("", disconnectReasonForCode(code, isConnectFailure = true))
             }
 
             TVNativeCallEvents.EVENT_RECONNECTING -> {

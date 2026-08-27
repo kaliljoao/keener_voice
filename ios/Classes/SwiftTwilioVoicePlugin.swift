@@ -738,14 +738,17 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
     /// Maps a Twilio Voice SDK error to a semantic disconnect reason string
     /// consumed by the Dart layer. Codes follow Twilio conventions:
     /// 31486 busy, 31610 no answer, 31480 unavailable.
+    /// Any other non-nil error (e.g. 20104 expired access token) is a real
+    /// failure and must not degrade to "Call Ended" — the Dart consumer
+    /// renders a normally-ended outgoing call that never connected as busy,
+    /// which disguises auth/config errors as a busy line.
     fileprivate static func disconnectReason(for error: Error?) -> String {
         guard let nsErr = error as NSError? else { return "Call Ended" }
         switch nsErr.code {
         case 31486: return "Call Busy"
         case 31610: return "No Answer"
         case 31480: return "Call Unavailable"
-        case 31000...31999: return "Call Failed: \(nsErr.code)"
-        default: return "Call Ended"
+        default: return "Call Failed: \(nsErr.code)"
         }
     }
 
@@ -992,7 +995,9 @@ public class SwiftTwilioVoicePlugin: NSObject, FlutterPlugin,  FlutterStreamHand
     func performVoiceCall(uuid: UUID, client: String?, completionHandler: @escaping (Bool) -> Swift.Void) {
         guard let token = accessToken, !token.isEmpty else {
             self.sendPhoneCallEvents(description: "LOG|performVoiceCall failed: missing access token", isError: false)
-            self.sendPhoneCallEvents(description: "Call Ended", isError: false)
+            // "Call Failed", not "Call Ended": a normally-ended outgoing call
+            // that never connected is rendered as busy by the Dart consumer.
+            self.sendPhoneCallEvents(description: "Call Failed: missing access token", isError: false)
             performEndCallAction(uuid: uuid)
             completionHandler(false)
             return
